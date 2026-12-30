@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import type { AuditEvent } from "../src/lib/types";
+import { startFakeModel } from "./fake-model";
+import { keys, PLANTED } from "./planted";
+
+// 가짜 모델로 단계 사이의 연결만 봅니다. 진단 품질은 npm run eval로 실제 모델과 잽니다.
+let fake: Awaited<ReturnType<typeof startFakeModel>>;
+before(async () => {
+  fake = await startFakeModel();
+  Object.assign(process.env, { OPENAI_API_KEY: "test", OPENAI_BASE_URL: fake.url, OPENAI_MODEL: "fake", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" });
+});
+after(() => fake.close());
+
+test("Agent까지 돌면 심은 문제 21가지가 모두 보고서에 오르고, 증거 없는 결론은 반려된다", async () => {
+  const { audit } = await import("../src/agent/graph");
+  const { connect } = await import("../src/agent/model");
+  const events: AuditEvent[] = [];
+  const report = await audit({ target: { sample: "acme-shop" }, llm: connect(null), deadline: Date.now() + 200_000, emit: (e) => events.push(e) });
+  assert.deepEqual(keys(report.findings), [...PLANTED.code, ...PLANTED.agent].sort());
+  assert.deepEqual(report.findings.map((f) => f.id), report.findings.map((_, i) => String(i + 1)));
+  assert.ok(events.some((e) => e.type === "log" && e.text.startsWith("결론 반려")));
+  assert.ok(report.findings.filter((f) => ["mouse-only", "cannot-close"].includes(f.reason)).every((f) => f.verification.state === "manual"));
+  assert.ok(report.tokens > 0);
+});

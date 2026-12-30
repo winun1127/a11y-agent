@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { missingProof, type Experiment } from "../src/agent/keyboard";
+import { criteria } from "../src/lib/criteria";
+import { isPublicIp, parseTarget, resolvePublic } from "../src/lib/guard";
+import { spend, today, visitor } from "../src/lib/quota";
+import { PLANTED } from "./planted";
+
+test("기준 문서 15개를 모두 읽고, 사유마다 필요한 칸이 차 있다", () => {
+  const all = criteria();
+  assert.equal(all.length, 15);
+  for (const c of all) {
+    for (const v of [c.title, c.wcag, c.level, c.principle, c.barrier, c.see]) assert.ok(v, c.id);
+    assert.match(c.understanding, /^https:\/\/www\.w3\.org\//);
+    assert.ok(["critical", "serious", "moderate"].includes(c.severity));
+    assert.ok(c.reasons.some((r) => r.outcome === "fail"), c.id);
+    for (const r of c.reasons.filter((x) => x.outcome === "fail")) assert.ok(r.when && r.title && r.fix, `${c.id}/${r.code}`);
+    if (c.reasons.some((r) => r.by === "agent") && c.id !== "keyboard") assert.ok(c.agentGuide, c.id);
+  }
+});
+
+test("심은 문제 목록은 기준 문서에 있는 사유이고, 판정한 쪽도 맞다", () => {
+  for (const by of ["code", "agent"] as const) for (const key of PLANTED[by]) {
+    const [check, code] = key.split("/");
+    assert.equal(criteria().find((c) => c.id === check)?.reasons.find((r) => r.code === code)?.by, by, key);
+  }
+});
+
+test("내부 주소는 막고 공인 주소만 통과시킨다", async () => {
+  for (const ip of ["127.0.0.1", "10.0.0.1", "172.20.1.1", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::", "2001:db8::1", "글자"]) assert.equal(isPublicIp(ip), false, ip);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) assert.equal(isPublicIp(ip), true, ip);
+  await assert.rejects(resolvePublic("localhost"));
+  await assert.rejects(resolvePublic("[::1]"));
+});
+
+test("주소 입력을 정리하고 위험한 형식은 거절한다", () => {
+  assert.equal(parseTarget(" www.w3.org/WAI ").href, "https://www.w3.org/WAI");
+  for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "http://user:pw@example.com", "https://example.com:8080", "localhost", ""]) assert.throws(() => parseTarget(bad));
+  // 숫자로 쓴 주소는 URL이 127.0.0.1로 풀고, 연결할 때 IP 검사에서 막힙니다.
+  assert.equal(isPublicIp(parseTarget("http://2130706433").hostname), false);
+});
+
+test("방문자 한도와 하루 전체 한도를 따로 센다", () => {
+  const limits = { runs: 3, runsEach: 2, chats: 1, chatsEach: 1 };
+  const day = { runs: 0, chats: 0, who: {} };
+  assert.deepEqual([spend(day, "a", "runs", limits), spend(day, "a", "runs", limits), spend(day, "a", "runs", limits), spend(day, "b", "runs", limits), spend(day, "c", "runs", limits)], ["ok", "ok", "visitor", "ok", "day"]);
+  assert.equal(spend(day, "a", "chats", limits), "ok");
+  assert.equal(day.runs, 3);
+});
+
+test("날짜는 한국 시간이고, 방문자 해시는 날마다 바뀌며 IP를 담지 않는다", () => {
+  assert.equal(today(Date.UTC(2026, 0, 1, 15, 0)), "2026-01-02");
+  const h = new Headers({ "x-real-ip": "8.8.8.8" });
+  assert.notEqual(visitor(h, "2026-01-01"), visitor(h, "2026-01-02"));
+  assert.ok(!visitor(h).includes("8.8"));
+});
+
+test("키보드 결론은 실험 기록이 있어야 받는다", () => {
+  const click = (changed: boolean): Experiment => ({ act: "click", changed });
+  const press = (key: string, changed: boolean): Experiment => ({ act: "press", key, changed });
+  assert.ok(missingProof("mouse-only", []));
+  assert.ok(missingProof("mouse-only", [click(true), press("Enter", false)]));
+  assert.ok(missingProof("mouse-only", [click(true), press("Enter", true), press("Space", false)]));
+  assert.equal(missingProof("mouse-only", [click(true), press("Enter", false), press("Space", false)]), null);
+  assert.ok(missingProof("cannot-close", [press("Enter", true), press("Tab", false)]));
+  assert.ok(missingProof("cannot-close", [press("Enter", true), press("Escape", true), press("Tab", false)]));
+  assert.equal(missingProof("cannot-close", [press("Enter", true), press("Escape", false), press("Tab", false)]), null);
+  assert.ok(missingProof("operable", [click(true)]));
+  assert.equal(missingProof("undecided", []), null);
+});
