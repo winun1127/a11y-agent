@@ -14,13 +14,16 @@ const inpage = (f: string) => readFileSync(path.join(root, "src/inpage", f), "ut
 let scripts: { before: string; engine: string } | null = null;
 const load = () => (scripts ??= { before: inpage("before-load.js"), engine: readFileSync(path.join(root, "node_modules/axe-core/axe.min.js"), "utf8") + "\n;" + inpage("engine.js") });
 
+// 요청 둘이 함께 와도 브라우저는 한 번만 풉니다. 덜 풀린 파일을 실행하지 않게 합니다.
+let unpacked: Promise<string> | null = null;
+
 async function launch(proxy: string | undefined): Promise<Browser> {
   const options = { headless: true, proxy: proxy ? { server: proxy, bypass: "<-loopback>" } : undefined };
   if (process.env.VERCEL) {
     const { default: pack } = await import("@sparticuz/chromium");
     pack.setGraphicsMode = false;
     // 글꼴 폴더가 먼저 있으면 꾸러미가 글꼴 설정을 풀지 않아 브라우저가 죽습니다. 반드시 이 순서여야 합니다.
-    const executablePath = await pack.executablePath();
+    const executablePath = await (unpacked ??= pack.executablePath().catch((e) => { unpacked = null; throw e; }));
     // 서버리스 환경에는 한글 글꼴이 없어 글자가 네모로 찍힙니다.
     mkdirSync("/tmp/fonts", { recursive: true });
     for (const f of ["Pretendard-Regular.otf", "Pretendard-Bold.otf"])
