@@ -8,7 +8,8 @@ import { byRef, call, type Observation, type Seen, type Target } from "./page";
 
 const KEYS = ["Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"] as const;
 const LIMIT = 12;
-export type Experiment = { act: "click" | "press"; key?: string; changed: boolean };
+/** focus는 누른 뒤 초점이 있는 요소, inside는 그 요소가 새로 열린 것 안에 있는지 */
+export type Experiment = { act: "click" | "press"; key?: string; changed: boolean; focus?: string | null; inside?: boolean };
 export type Conclusion = { verdict: "mouse-only" | "cannot-close" | "operable" | "undecided"; evidence: string; culprit: string | null };
 
 /** 결론이 실험 기록과 맞는지 봅니다. 맞지 않으면 무엇이 빠졌는지 돌려줍니다. */
@@ -25,7 +26,10 @@ export function missingProof(verdict: Conclusion["verdict"], log: Experiment[]):
     const after = log.slice(openAt + 1);
     if (!after.some((e) => e.key === "Escape")) return "연 뒤에 Escape를 눌러 보지 않았습니다";
     if (after.some((e) => e.key === "Escape" && e.changed)) return "Escape로 화면이 바뀐 기록이 있습니다";
-    if (!after.some((e) => e.key === "Tab")) return "연 뒤에 Tab으로 닫기 버튼을 찾아보지 않았습니다";
+    // 초점이 밖으로 나갈 수 있으면 갇힌 것이 아닙니다. 메뉴를 Escape로 닫지 못하는 것만으로는 실패가 아닙니다.
+    const tabs = after.filter((e) => e.key === "Tab" || e.key === "Shift+Tab");
+    if (tabs.some((e) => !e.inside)) return "Tab으로 초점이 새로 열린 것 밖으로 나간 기록이 있습니다. 갇히지 않았으므로 operable입니다";
+    if (tabs.length < 2 || new Set(tabs.map((e) => e.focus)).size === tabs.length) return "초점이 안에 갇히는지 아직 모릅니다. Tab을 더 눌러 밖으로 나가는지, 같은 자리로 돌아오는지 보세요";
   }
   if (verdict === "operable" && openAt < 0) return "키보드로 화면이 바뀐 기록이 없습니다";
   return null;
@@ -52,8 +56,8 @@ export async function operate(llm: Llm, opened: Opened, widget: Target, onStep: 
     const failed = await run().then(() => null, (x: Error) => x.message.split("\n")[0]);
     await page.waitForTimeout(300);
     const now = await call<Observation>(page, "observe", before);
-    log.push({ ...e, changed: now.changed });
     const fresh = await call<Seen[]>(page, "appeared");
+    log.push({ ...e, changed: now.changed, focus: now.focus?.ref ?? null, inside: !!now.focus?.inside });
     onStep(`${e.act === "click" ? "마우스로 클릭" : `${e.key} 키`}: ${now.changed ? "화면이 바뀜" : "변화 없음"}`);
     return [
       failed && `동작 오류: ${failed}`,

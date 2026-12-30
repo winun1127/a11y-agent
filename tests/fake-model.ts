@@ -32,7 +32,7 @@ function keyboard(messages: Msg[]) {
   const dialog = textOf(messages.find((m) => m.role === "user")!).includes("쿠폰");
   const conclude = { name: "conclude", args: { verdict: dialog ? "cannot-close" : "mouse-only", evidence: "가짜 모델의 결론", culpritRef: null } };
   const press = (fresh: boolean, ...keys: string[]) => ({ name: "press", args: { fresh, keys } });
-  const steps = [conclude, press(true, "Enter", "Space"), ...(dialog ? [press(false, "Escape", "Tab")] : []), conclude];
+  const steps = [conclude, press(true, "Enter", "Space"), ...(dialog ? [press(false, "Escape", "Tab", "Tab")] : []), conclude];
   return steps[n];
 }
 

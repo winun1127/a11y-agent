@@ -203,7 +203,7 @@
         const box = a.closest("p,li,td,th,dd,figcaption");
         const described = (a.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean).map((i) => clean(document.getElementById(i)?.textContent)).join(" ");
         const context = clean((box?.innerText || "").replace(a.innerText, "")) || null;
-        out.push(target("link-purpose", a, "ask", "", { linkText: n, sameBlockText: context && cut(context, 300), describedBy: described || null, href: cut(a.getAttribute("href"), 120) }));
+        out.push(target("link-purpose", a, "ask", "", { linkText: n, sameBlockText: context && cut(context, 300), describedBy: described || null }));
       }
       return out;
     },
@@ -386,7 +386,7 @@
       const removed = [...old.values()].reduce((a, b) => a + b, 0);
       const a = document.activeElement;
       return { changed: added + removed > 0, added, removed, state: now,
-        focus: a && a !== document.body ? { ref: ref(a), tag: a.localName, name: cut(name(a) || visibleText(a), 60) } : null };
+        focus: a && a !== document.body ? { ref: ref(a), tag: a.localName, name: cut(name(a) || visibleText(a), 60), inside: !!window.__vis && !window.__vis.has(a) } : null };
     },
     visibleSet() { refresh(); window.__vis = new Set(all("body *").filter(seen)); },
     appeared() {

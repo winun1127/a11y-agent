@@ -9,6 +9,14 @@ export type Verdict = { choice: string; evidence: string };
 export type Question = { check: string; target: Target; shot: Buffer | null };
 const PER_CALL = 12;
 
+/** 요소의 상태로 이미 틀린 것이 정해지는 선택지는 처음부터 보여 주지 않습니다. */
+export function choicesFor({ check, facts }: Pick<Target, "check" | "facts">) {
+  const all = criterion(check).reasons.filter((r) => r.by === "agent");
+  if (check !== "image-alt") return all;
+  const open = facts.alt ? ["equivalent", "contradicts", "omits-text", ...(facts.inControl ? ["describes-look"] : [])] : ["decorative", "hidden-info"];
+  return all.filter((r) => open.includes(r.code));
+}
+
 export const question = async (page: Page, target: Target): Promise<Question> =>
   ({ check: target.check, target, shot: target.facts.needsImage ? await crop(page, target.rect, target.facts.around ? 60 : 0) : null });
 
@@ -31,18 +39,18 @@ async function judgeOnce(llm: Llm, batch: Question[], signal?: AbortSignal): Pro
   const system = [
     readSkill("web-audit"),
     ...checks.map((c) => [`# 항목 ${c.id}: ${c.title} (WCAG ${c.wcag})`, c.agentGuide, "선택지:", ...choicesOf(c).map((r) => `- ${r.code}: ${r.when}`)].join("\n\n")),
-    "요소마다 근거를 먼저 적고, 그 근거에 맞는 선택지를 그 요소가 속한 항목의 선택지에서만 고르세요. 모든 id에 답하세요.",
+    "요소마다 근거를 먼저 적고, 그 근거에 맞는 답을 요소에 적힌 ‘고를 수 있는 답’에서만 고르세요. 모든 id에 답하세요. 근거는 한글로 씁니다.",
   ].join("\n\n");
   const parts: Part[] = [];
   batch.forEach(({ check, target, shot }, i) => {
     const { needsImage: _n, around: _a, suggested: _s, ...facts } = target.facts;
-    parts.push(text(`<element id="q${i + 1}" 항목="${check}">\n${JSON.stringify(facts)}\nHTML: ${target.html.slice(0, 700)}\n</element>`));
+    parts.push(text(`<element id="q${i + 1}" 항목="${check}" 고를 수 있는 답="${choicesFor(target).map((r) => r.code).join(", ")}">\n${JSON.stringify(facts)}\nHTML: ${target.html.slice(0, 700)}\n</element>`));
     if (shot) parts.push(text(`q${i + 1}의 화면:`), image(shot));
   });
   const { answers } = await ask(llm, schema, "answers", system, parts, signal);
   return batch.map((q, i) => {
     const a = answers.find((x) => x.id === `q${i + 1}`);
-    const r = choicesOf(criterion(q.check)).find((x) => x.code === a?.choice);
+    const r = choicesFor(q.target).find((x) => x.code === a?.choice);
     return a && r ? { choice: r.code, evidence: korean(a.evidence, `${r.when}.`) } : null;
   });
 }

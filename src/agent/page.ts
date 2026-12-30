@@ -15,7 +15,7 @@ export type Target = {
   label: string;
 };
 export type Seen = { ref: string; tag: string; role: string | null; name: string; focusable: boolean };
-export type Observation = { changed: boolean; added: number; removed: number; state: string[]; focus: { ref: string; tag: string; name: string } | null };
+export type Observation = { changed: boolean; added: number; removed: number; state: string[]; focus: { ref: string; tag: string; name: string; inside: boolean } | null };
 
 /** 브라우저 안의 함수를 부릅니다. 번들러가 함수 본문을 바꾸지 않도록 문자열로 넘깁니다. */
 export const call = <T>(page: Page, fn: string, ...args: unknown[]) =>

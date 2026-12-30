@@ -57,14 +57,17 @@ test("날짜는 한국 시간이고, 방문자 해시는 날마다 바뀌며 IP�
 
 test("키보드 결론은 실험 기록이 있어야 받는다", () => {
   const click = (changed: boolean): Experiment => ({ act: "click", changed });
-  const press = (key: string, changed: boolean): Experiment => ({ act: "press", key, changed });
+  const press = (key: string, changed: boolean, focus: string | null = null, inside = false): Experiment => ({ act: "press", key, changed, focus, inside });
   assert.ok(missingProof("mouse-only", []));
   assert.ok(missingProof("mouse-only", [click(true), press("Enter", false)]));
   assert.ok(missingProof("mouse-only", [click(true), press("Enter", true), press("Space", false)]));
   assert.equal(missingProof("mouse-only", [click(true), press("Enter", false), press("Space", false)]), null);
   assert.ok(missingProof("cannot-close", [press("Enter", true), press("Tab", false)]));
   assert.ok(missingProof("cannot-close", [press("Enter", true), press("Escape", true), press("Tab", false)]));
-  assert.equal(missingProof("cannot-close", [press("Enter", true), press("Escape", false), press("Tab", false)]), null);
+  const opened = [press("Enter", true), press("Escape", false)];
+  assert.equal(missingProof("cannot-close", [...opened, press("Tab", false, "e1", true), press("Tab", false, "e1", true)]), null);
+  assert.ok(missingProof("cannot-close", [...opened, press("Tab", false, "e1", true), press("Tab", false, "e2", true)]), "아직 맴도는지 모름");
+  assert.ok(missingProof("cannot-close", [...opened, press("Tab", false, "e1", true), press("Tab", false, "e9", false)]), "밖으로 나감");
   assert.ok(missingProof("operable", [click(true)]));
   assert.equal(missingProof("undecided", []), null);
 });
@@ -91,4 +94,12 @@ test("한자나 가나가 섞인 문장은 기준 문서의 문장으로 바꾼�
   const { korean } = await import("../src/agent/model");
   assert.equal(korean("그림은 장役に 같다.", "대신"), "대신");
   assert.equal(korean("alt가 ‘검색’입니다. ", "대신"), "alt가 ‘검색’입니다.");
+});
+
+test("상태로 이미 틀린 선택지는 묻지 않는다", async () => {
+  const { choicesFor } = await import("../src/agent/judge");
+  const codes = (facts: Record<string, unknown>) => choicesFor({ check: "image-alt", facts }).map((r) => r.code);
+  assert.deepEqual(codes({ alt: "" }), ["decorative", "hidden-info"]);
+  assert.ok(!codes({ alt: "빨간 담요", inControl: null }).includes("describes-look"));
+  assert.ok(codes({ alt: "돋보기", inControl: "button" }).includes("describes-look"));
 });
