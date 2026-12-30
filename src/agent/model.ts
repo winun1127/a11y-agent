@@ -49,7 +49,7 @@ export function connect(oidcToken: string | null): Llm | null {
     const models = (process.env.GATEWAY_MODEL ?? "alibaba/qwen3.7-flash,alibaba/qwen3.6-35b-a3b").split(",").map((m) => m.trim());
     const llm: Llm = {
       name: models[0], tokens: 0,
-      chat: new ChatOpenAI({ ...common, timeout: 200_000, apiKey: gateway, model: models[0], configuration: { baseURL: "https://ai-gateway.vercel.sh/v1", fetch: takeTurns(models, () => llm.onWait?.()) }, modelKwargs: { reasoning: { effort: "low" } } }),
+      chat: new ChatOpenAI({ ...common, timeout: 200_000, apiKey: gateway, model: models[0], temperature: 0, configuration: { baseURL: "https://ai-gateway.vercel.sh/v1", fetch: takeTurns(models, () => llm.onWait?.()) }, modelKwargs: { reasoning: { effort: "low" } } }),
     };
     return llm;
   }
