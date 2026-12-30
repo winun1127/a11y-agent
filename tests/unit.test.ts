@@ -86,3 +86,9 @@ test("분당 한도에 걸리면 다음 모델로 넘기고, 모두 걸리면 �
   await assert.rejects(stuck);
   assert.equal(waits, 1);
 });
+
+test("한자나 가나가 섞인 문장은 기준 문서의 문장으로 바꾼다", async () => {
+  const { korean } = await import("../src/agent/model");
+  assert.equal(korean("그림은 장役に 같다.", "대신"), "대신");
+  assert.equal(korean("alt가 ‘검색’입니다. ", "대신"), "alt가 ‘검색’입니다.");
+});

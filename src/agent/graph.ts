@@ -5,7 +5,7 @@ import { criteria, criterion, info, readSkill, type Reason } from "@/lib/criteri
 import type { AuditEvent, CriterionResult, Finding, Fix, Place, Report, SampleId, Stage, Verification } from "@/lib/types";
 import { judge, question, type Question } from "./judge";
 import { operate } from "./keyboard";
-import { ask, image, text, type Llm, type Part } from "./model";
+import { ask, image, korean, text, type Llm, type Part } from "./model";
 import { byRef, call, crop, focusLooksDifferent, walkFocus, type Observation, type Target } from "./page";
 
 const MAX_SHOT = 6_000;
@@ -206,7 +206,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
         else {
           const culprit = c.culprit && c.culprit !== w.selector ? (await call<Target | null>(page, "byRef", (await call<string | null>(page, "bySelector", c.culprit)) ?? "")) : null;
           const facts = culprit ? { ...w.facts, elementToFix: culprit.html.slice(0, 600) } : w.facts;
-          issues.push(...toIssues([{ ...w, outcome: "fail", reason: c.verdict, facts, html: culprit?.html ?? w.html }], "agent", () => c.evidence));
+          issues.push(...toIssues([{ ...w, outcome: "fail", reason: c.verdict, facts, html: culprit?.html ?? w.html }], "agent", () => korean(c.evidence, `${reasonOf("keyboard", c.verdict).when}.`)));
         }
       } catch (e) {
         stop();
@@ -258,8 +258,8 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
             const i = batch[Number(r.id.replace(/\D/g, "")) - 1];
             if (!i) continue;
             const fix: Fix = { html: r.html?.includes("…") ? null : r.html || null, css: r.css || null, focusCss: null };
-            out[i.id] = { title: r.title, barrier: r.barrier, howToFix: r.howToFix, fix };
-            log("write", "agent", r.title, r.howToFix);
+            const d = (out[i.id] = { title: korean(r.title, i.reason.title), barrier: korean(r.barrier, criterion(i.check).barrier), howToFix: korean(r.howToFix, i.reason.fix), fix });
+            log("write", "agent", d.title, d.howToFix);
           }
         } catch (e) {
           stop();

@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { z } from "zod";
 import { criterion, readSkill } from "@/lib/criteria";
-import { ask, image, text, type Llm, type Part } from "./model";
+import { ask, image, korean, text, type Llm, type Part } from "./model";
 import { crop, type Target } from "./page";
 
 export type Verdict = { choice: string; evidence: string };
@@ -42,6 +42,7 @@ async function judgeOnce(llm: Llm, batch: Question[], signal?: AbortSignal): Pro
   const { answers } = await ask(llm, schema, "answers", system, parts, signal);
   return batch.map((q, i) => {
     const a = answers.find((x) => x.id === `q${i + 1}`);
-    return a && choicesOf(criterion(q.check)).some((r) => r.code === a.choice) ? { choice: a.choice, evidence: a.evidence } : null;
+    const r = choicesOf(criterion(q.check)).find((x) => x.code === a?.choice);
+    return a && r ? { choice: r.code, evidence: korean(a.evidence, `${r.when}.`) } : null;
   });
 }

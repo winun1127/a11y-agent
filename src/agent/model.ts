@@ -82,3 +82,6 @@ export async function ask<S extends z.ZodType>(llm: Llm, schema: S, name: string
   }
   throw last instanceof Error ? last : new Error("모델이 형식에 맞는 답을 주지 않았습니다");
 }
+
+/** 작은 모델은 가끔 한국어 문장에 한자나 가나를 섞습니다. 그런 문장은 기준 문서의 문장으로 바꿉니다. */
+export const korean = (s: string, fallback: string) => (/[\u3040-\u30ff\u3400-\u9fff]/.test(s) || !/[가-힣]/.test(s) ? fallback : s.trim());
