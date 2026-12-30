@@ -70,7 +70,7 @@ export async function ask<S extends z.ZodType>(llm: Llm, schema: S, name: string
   let last: unknown;
   for (let i = 0; i < 2; i++) {
     try {
-      const out = (await runner.invoke([new SystemMessage(system), new HumanMessage({ content: parts as never })], { signal })) as { raw: unknown; parsed: unknown };
+      const out = (await runner.invoke([new SystemMessage(system), new HumanMessage({ content: parts as never })], { signal, tags: ["nostream"] })) as { raw: unknown; parsed: unknown };
       countTokens(llm, [out.raw]);
       const checked = schema.safeParse(out.parsed);
       if (checked.success) return checked.data;

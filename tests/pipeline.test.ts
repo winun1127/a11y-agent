@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { ChatEvent } from "../src/agent/chat";
 import type { AuditEvent } from "../src/lib/types";
 import { startFakeModel } from "./fake-model";
 import { keys, PLANTED } from "./planted";
@@ -22,4 +23,19 @@ test("Agent까지 돌면 심은 문제 21가지가 모두 보고서에 오르고
   assert.ok(events.some((e) => e.type === "log" && e.text.startsWith("결론 반려")));
   assert.ok(report.findings.filter((f) => ["mouse-only", "cannot-close"].includes(f.reason)).every((f) => f.verification.state === "manual"));
   assert.ok(report.tokens > 0);
+});
+
+test("후속 대화는 수정 코드를 시험하고, 도구 안에서 오간 판정 원문을 답에 섞지 않는다", async () => {
+  const { chat } = await import("../src/agent/chat");
+  const { connect } = await import("../src/agent/model");
+  const events: ChatEvent[] = [];
+  await chat({
+    target: { sample: "acme-shop" },
+    findings: [{ id: "1", check: "image-alt", title: "t", evidence: "e", howToFix: "h", html: "<img>", selector: ".search img", fix: "{}", verification: "v", count: 1 }],
+    messages: [{ role: "user", text: "고쳐 봐도 되나요?" }],
+  }, { sample: "acme-shop" }, connect(null)!, (e) => events.push(e), AbortSignal.timeout(60_000));
+  const said = events.filter((e) => e.type === "text").map((e) => e.text).join("");
+  assert.ok(events.some((e) => e.type === "tool"));
+  assert.match(said, /시험한 결과/);
+  assert.doesNotMatch(said, /"answers"/);
 });

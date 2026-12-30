@@ -13,7 +13,7 @@ const PER_CALL = 12;
 export function choicesFor({ check, facts }: Pick<Target, "check" | "facts">) {
   const all = criterion(check).reasons.filter((r) => r.by === "agent");
   if (check !== "image-alt") return all;
-  const open = facts.alt ? ["equivalent", "contradicts", "omits-text", ...(facts.inControl ? ["describes-look"] : [])] : ["decorative", "hidden-info"];
+  const open = facts.alt ? ["equivalent", "wording-differs", "contradicts", "omits-text", ...(facts.inControl ? ["describes-look"] : [])] : ["decorative", "hidden-info"];
   return all.filter((r) => open.includes(r.code));
 }
 
