@@ -148,14 +148,20 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       const questions: Question[] = [];
       for (const t of list) questions.push(await question(opened!.page, t));
       const answers = await judge(llm, questions, within(130_000));
+      const passed = (i: number) => reasonOf(list[i].check, answers[i]!.choice).outcome === "pass";
+      // 실패로 본 것만 모아 한 번 더 묻습니다. 답이 갈리면 문제로 올리지 않고 사람에게 넘깁니다.
+      const doubted = list.flatMap((_, i) => (answers[i] && !passed(i) ? [i] : []));
+      const second = await judge(llm, doubted.map((i) => questions[i]), within(110_000)).catch((e: Error) => { stop(); console.error("judge again", e.message); return []; });
       const failed: Target[] = [];
       list.forEach((t, i) => {
         const a = answers[i];
         if (!a) return leave([t], "Agent가 답하지 않았습니다");
-        const r = reasonOf(t.check, a.choice);
-        log("judge", "agent", `${criterion(t.check).title}: “${t.label}”`, a.evidence, r.outcome === "fail" ? "fail" : "pass");
-        if (r.outcome === "fail") failed.push({ ...t, reason: a.choice, facts: { ...t.facts, evidence: a.evidence } });
-        else passes.push({ check: t.check, by: "agent" });
+        const again = second[doubted.indexOf(i)];
+        const split = !!again && again.choice !== a.choice;
+        log("judge", "agent", `${criterion(t.check).title}: “${t.label}”`, split ? `두 번 물었더니 답이 달라 확인 필요로 남깁니다. ${again.evidence}` : a.evidence, split ? undefined : passed(i) ? "pass" : "fail");
+        if (split) leave([t], "Agent의 두 답이 서로 달랐습니다");
+        else if (passed(i)) passes.push({ check: t.check, by: "agent" });
+        else failed.push({ ...t, reason: a.choice, facts: { ...t.facts, evidence: a.evidence } });
       });
       issues.push(...toIssues(failed, "agent", (t) => String(t.facts.evidence)));
     } catch (e) {
