@@ -23,7 +23,7 @@ async function launch(proxy: string | undefined): Promise<Browser> {
       if (!existsSync(`/tmp/fonts/${f}`)) copyFileSync(path.join(root, "node_modules/pretendard/dist/public/static", f), `/tmp/fonts/${f}`);
     const { default: pack } = await import("@sparticuz/chromium");
     pack.setGraphicsMode = false;
-    return chromium.launch({ ...options, executablePath: await pack.executablePath(), args: pack.args });
+    return chromium.launch({ ...options, executablePath: await pack.executablePath(), args: pack.args.filter((a) => !/disable-web-security|allow-running-insecure/.test(a)) });
   }
   const local = process.env.CHROMIUM_PATH ?? "/opt/pw-browsers/chromium";
   return chromium.launch({ ...options, ...(existsSync(/*turbopackIgnore: true*/ local) ? { executablePath: local } : {}) });
@@ -65,6 +65,7 @@ export async function openPage(target: { sample: SampleId } | { url: URL }): Pro
       const res = await page.goto(address, { waitUntil: "domcontentloaded", timeout: 25_000 }).catch(async (e: Error) => {
         // 느린 스크립트 하나 때문에 끝나지 않을 뿐 내용은 보이는 페이지가 많습니다.
         if (/Timeout/i.test(e.message) && (await page.evaluate("document.body?.innerText.trim().length ?? 0").catch(() => 0)) as number > 50) return null;
+        console.error("goto", e.message.split("\n")[0]);
         throw new Error(/ERR_TUNNEL|ERR_PROXY|403/.test(e.message) ? "공개된 주소가 아니거나 연결할 수 없는 사이트입니다" : /Timeout/i.test(e.message) ? "25초 안에 페이지가 열리지 않았습니다" : "페이지를 열지 못했습니다. 주소를 확인해 주세요");
       });
       if (res && res.status() >= 400) throw new Error(`사이트가 접속을 거절했습니다 (HTTP ${res.status()}). 자동화된 브라우저를 막는 사이트일 수 있습니다`);
