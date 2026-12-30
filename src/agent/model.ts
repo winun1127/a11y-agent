@@ -11,10 +11,11 @@ const pause = (ms: number, signal?: AbortSignal | null) => new Promise<void>((ok
   signal?.addEventListener("abort", () => { clearTimeout(t); no(signal.reason); }, { once: true });
 });
 
-/** 무료 모델은 분당 요청 수가 적습니다. 한도에 걸리면 다음 모델로 넘기고, 모두 걸리면 풀릴 때까지 기다립니다. */
+/** 무료 모델은 분당 요청 수가 적고 가끔 답을 끝내지 못합니다. 한도에 걸리거나 멈추면 다음 모델로 넘기고, 모두 걸리면 풀릴 때까지 기다립니다. */
 const RETRY_MS = 10_000;
+const STUCK_MS = 45_000;
 const blockedUntil = new Map<string, number>();
-export const takeTurns = (models: string[], onWait: () => void, send: typeof fetch = fetch): typeof fetch => async (url, init) => {
+export const takeTurns = (models: string[], onWait: () => void, send: typeof fetch = fetch, stuckMs = STUCK_MS): typeof fetch => async (url, init) => {
   const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
   for (;;) {
     const model = models.find((m) => (blockedUntil.get(m) ?? 0) <= Date.now());
@@ -25,9 +26,14 @@ export const takeTurns = (models: string[], onWait: () => void, send: typeof fet
     }
     const headers = new Headers(init?.headers);
     headers.delete("content-length");
-    const res = await send(url, { ...init, headers, body: JSON.stringify({ ...body, model }) });
-    if (res.status !== 429) return res;
-    await res.body?.cancel();
+    const slow = AbortSignal.timeout(stuckMs);
+    try {
+      const res = await send(url, { ...init, headers, body: JSON.stringify({ ...body, model }), signal: init?.signal ? AbortSignal.any([init.signal, slow]) : slow });
+      if (res.status !== 429) return body.stream ? res : new Response(await res.text(), { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
+      await res.body?.cancel();
+    } catch (e) {
+      if (!slow.aborted || init?.signal?.aborted) throw e;
+    }
     blockedUntil.set(model, Date.now() + RETRY_MS);
   }
 };
@@ -49,7 +55,7 @@ export function connect(oidcToken: string | null): Llm | null {
     const models = (process.env.GATEWAY_MODEL ?? "alibaba/qwen3.7-flash,alibaba/qwen3.6-35b-a3b").split(",").map((m) => m.trim());
     const llm: Llm = {
       name: models[0], tokens: 0,
-      chat: new ChatOpenAI({ ...common, timeout: 200_000, apiKey: gateway, model: models[0], temperature: 0, configuration: { baseURL: "https://ai-gateway.vercel.sh/v1", fetch: takeTurns(models, () => llm.onWait?.()) }, modelKwargs: { reasoning: { effort: "low" } } }),
+      chat: new ChatOpenAI({ ...common, timeout: 200_000, apiKey: gateway, model: models[0], temperature: 0, maxTokens: 8_000, configuration: { baseURL: "https://ai-gateway.vercel.sh/v1", fetch: takeTurns(models, () => llm.onWait?.()) }, modelKwargs: { reasoning: { effort: "low" } } }),
     };
     return llm;
   }
@@ -83,5 +89,7 @@ export async function ask<S extends z.ZodType>(llm: Llm, schema: S, name: string
   throw last instanceof Error ? last : new Error("모델이 형식에 맞는 답을 주지 않았습니다");
 }
 
-/** 작은 모델은 가끔 한국어 문장에 한자나 가나를 섞습니다. 그런 문장은 기준 문서의 문장으로 바꿉니다. */
-export const korean = (s: string, fallback: string) => (/[\u3040-\u30ff\u3400-\u9fff]/.test(s) || !/[가-힣]/.test(s) ? fallback : s.trim());
+/** 작은 모델의 문장을 다듬습니다. 한자나 가나가 섞이면 기준 문서의 문장으로 바꾸고, 자주 틀리는 낱말과 내부 번호를 고칩니다. */
+export const korean = (s: string, fallback: string) =>
+  /[\u3040-\u30ff\u3400-\u9fff]/.test(s) || !/[가-힣]/.test(s) ? fallback
+    : s.trim().replace(/화면 ?(독독|독백|독낭|낭낭|독해|독|낭)기/g, "화면낭독기").replace(/ ?\(e\d+\)/g, "");

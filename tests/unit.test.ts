@@ -93,6 +93,8 @@ test("분당 한도에 걸리면 다음 모델로 넘기고, 모두 걸리면 �
 test("한자나 가나가 섞인 문장은 기준 문서의 문장으로 바꾼다", async () => {
   const { korean } = await import("../src/agent/model");
   assert.equal(korean("그림은 장役に 같다.", "대신"), "대신");
+  assert.equal(korean("화면독독기가 dialog(e2) 안을 읽습니다.", "대신"), "화면낭독기가 dialog 안을 읽습니다.");
+  assert.equal(korean("화면낭독기", "대신"), "화면낭독기");
   assert.equal(korean("alt가 ‘검색’입니다. ", "대신"), "alt가 ‘검색’입니다.");
 });
 
@@ -102,4 +104,14 @@ test("상태로 이미 틀린 선택지는 묻지 않는다", async () => {
   assert.deepEqual(codes({ alt: "" }), ["decorative", "hidden-info"]);
   assert.ok(!codes({ alt: "빨간 담요", inControl: null }).includes("describes-look"));
   assert.ok(codes({ alt: "돋보기", inControl: "button" }).includes("describes-look"));
+});
+
+test("답을 끝내지 못하는 모델은 끊고 다음 모델에게 묻는다", async () => {
+  const { takeTurns } = await import("../src/agent/model");
+  const send = ((_u: unknown, init: RequestInit) => JSON.parse(String(init.body)).model === "slow"
+    ? new Promise((_, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)))
+    : Promise.resolve(new Response('{"ok":1}'))) as typeof fetch;
+  const keep = setTimeout(() => {}, 1000);
+  assert.deepEqual(await (await takeTurns(["slow", "fast"], () => {}, send, 40)("https://x", { body: "{}" })).json(), { ok: 1 });
+  clearTimeout(keep);
 });

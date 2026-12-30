@@ -7,7 +7,7 @@ import { crop, type Target } from "./page";
 export type Verdict = { choice: string; evidence: string };
 /** 물어볼 요소와 그 순간의 화면. 페이지가 바뀌어도 되도록 미리 담아 둡니다. */
 export type Question = { check: string; target: Target; shot: Buffer | null };
-const PER_CALL = 12;
+const PER_CALL = 9;
 
 /** 요소의 상태로 이미 틀린 것이 정해지는 선택지는 처음부터 보여 주지 않습니다. */
 export function choicesFor({ check, facts }: Pick<Target, "check" | "facts">) {
@@ -23,7 +23,11 @@ export const question = async (page: Page, target: Target): Promise<Question> =>
 /** 남은 요소를 정해진 선택지로 묻습니다. 결과는 질문과 같은 순서이고, 제대로 답하지 않은 자리는 null입니다. */
 export async function judge(llm: Llm, questions: Question[], signal?: AbortSignal): Promise<(Verdict | null)[]> {
   const batches = Array.from({ length: Math.ceil(questions.length / PER_CALL) }, (_, i) => questions.slice(i * PER_CALL, (i + 1) * PER_CALL));
-  return (await Promise.all(batches.map((b) => judgeOnce(llm, b, signal)))).flat();
+  // 한 묶음이 실패해도 나머지 답은 살립니다. 모두 실패했을 때만 오류로 봅니다.
+  const done = await Promise.allSettled(batches.map((b) => judgeOnce(llm, b, signal)));
+  const broken = done.find((d) => d.status === "rejected");
+  if (broken && done.every((d) => d.status === "rejected")) throw broken.reason;
+  return done.flatMap((d, i) => (d.status === "fulfilled" ? d.value : batches[i].map(() => null)));
 }
 
 async function judgeOnce(llm: Llm, batch: Question[], signal?: AbortSignal): Promise<(Verdict | null)[]> {
