@@ -17,13 +17,15 @@ const load = () => (scripts ??= { before: inpage("before-load.js"), engine: read
 async function launch(proxy: string | undefined): Promise<Browser> {
   const options = { headless: true, proxy: proxy ? { server: proxy, bypass: "<-loopback>" } : undefined };
   if (process.env.VERCEL) {
+    const { default: pack } = await import("@sparticuz/chromium");
+    pack.setGraphicsMode = false;
+    // 글꼴 폴더가 먼저 있으면 꾸러미가 글꼴 설정을 풀지 않아 브라우저가 죽습니다. 반드시 이 순서여야 합니다.
+    const executablePath = await pack.executablePath();
     // 서버리스 환경에는 한글 글꼴이 없어 글자가 네모로 찍힙니다.
     mkdirSync("/tmp/fonts", { recursive: true });
     for (const f of ["Pretendard-Regular.otf", "Pretendard-Bold.otf"])
       if (!existsSync(`/tmp/fonts/${f}`)) copyFileSync(path.join(root, "node_modules/pretendard/dist/public/static", f), `/tmp/fonts/${f}`);
-    const { default: pack } = await import("@sparticuz/chromium");
-    pack.setGraphicsMode = false;
-    return chromium.launch({ ...options, executablePath: await pack.executablePath(), args: pack.args.filter((a) => !/disable-web-security|allow-running-insecure/.test(a)) });
+    return chromium.launch({ ...options, executablePath, args: pack.args.filter((a) => !/disable-web-security|allow-running-insecure/.test(a)) });
   }
   const local = process.env.CHROMIUM_PATH ?? "/opt/pw-browsers/chromium";
   return chromium.launch({ ...options, ...(existsSync(/*turbopackIgnore: true*/ local) ? { executablePath: local } : {}) });
