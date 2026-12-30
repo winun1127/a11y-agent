@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Quota } from "@/lib/types";
 import type { Target } from "./demo";
 
-export function Start({ quota, onStart }: { quota: Quota | null; onStart: (t: Target) => void }) {
+export function Start({ quota, onStart, onSaved }: { quota: Quota | null; onStart: (t: Target) => void; onSaved: () => void }) {
   const [url, setUrl] = useState("");
   const [bad, setBad] = useState(false);
   const submit = (e: React.FormEvent) => {
@@ -25,8 +25,8 @@ export function Start({ quota, onStart }: { quota: Quota | null; onStart: (t: Ta
             <button className="cta" type="submit">진단하기</button>
           </div>
           {bad ? <p className="error" id="url-error">example.com처럼 주소를 입력해 주세요.</p>
-            : <p className="help" id="url-help">로그인 없이 열리는 페이지 한 장을 1분 안팎으로 진단합니다.{quota?.agent ? ` 오늘 ${quota.mineLeft}번 더 쓸 수 있습니다.` : ""}</p>}
-          {quota && !quota.agent && <p className="notice">지금은 Agent를 쓸 수 없어 코드 검사만 합니다. 그림의 뜻이나 메뉴 조작처럼 판단이 필요한 것은 ‘확인 필요’로 남습니다.</p>}
+            : <p className="help" id="url-help">로그인 없이 열리는 페이지 한 장을 진단합니다. 1분에서 4분쯤 걸립니다.{quota?.agent ? ` 오늘 ${quota.mineLeft}번 더 쓸 수 있습니다.` : ""}</p>}
+          {quota && !quota.agent && <p className="notice">지금은 Agent를 쓸 수 없어 코드 검사만 합니다. 그림의 뜻이나 메뉴 조작처럼 판단이 필요한 것은 ‘확인 필요’로 남습니다. 아래에서 저장된 결과를 볼 수 있습니다.</p>}
         </form>
       </section>
 
@@ -36,7 +36,7 @@ export function Start({ quota, onStart }: { quota: Quota | null; onStart: (t: Ta
           <p>ACME 마켓에는 문제를 일부러 심어 두었습니다. 할인율이 그림에만 있는 배너, 마우스로만 열리는 선택 상자, 키보드로 닫을 수 없는 쿠폰 창을 Agent가 찾아냅니다.</p>
           <div className="acts">
             <button className="cta light" type="button" onClick={() => onStart({ sample: "acme-shop" })}>ACME 마켓 진단하기</button>
-            <button className="plain" type="button" onClick={() => onStart({ sample: "acme-shop-fixed" })}>문제를 고친 판 진단하기</button>
+            <button className="plain" type="button" onClick={onSaved}>저장된 결과 바로 보기</button>
             <a className="plain" href="/samples/acme-shop/" target="_blank">쇼핑몰 열어 보기<span className="sr"> (새 창)</span></a>
           </div>
         </div>

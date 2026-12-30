@@ -55,9 +55,22 @@ export function Demo() {
     }
     refresh();
   };
+  /** 미리 진단해 둔 기록. 기다리거나 한도를 쓰지 않고 보고서를 볼 수 있습니다. */
+  const showSaved = async () => {
+    const target: Target = { sample: "acme-shop" };
+    try {
+      const res = await fetch("/examples/acme-shop.json");
+      if (!res.ok) throw new Error();
+      const events = (await res.json()) as AuditEvent[];
+      const r = events.reduce(reduce, fresh(target));
+      setRun({ ...r, notice: `${new Date(r.report!.startedAt).toLocaleDateString("ko-KR", { dateStyle: "long", timeZone: "Asia/Seoul" })}에 이 데모로 진단해 저장한 결과입니다.` });
+    } catch {
+      setRun({ ...fresh(target), error: "저장된 결과를 불러오지 못했습니다" });
+    }
+  };
   const reset = () => { stop.current?.abort(); setRun(null); };
 
-  if (!run) return <Start quota={quota} onStart={start} />;
+  if (!run) return <Start quota={quota} onStart={start} onSaved={showSaved} />;
   if (run.report && run.shot) return <ReportView key={run.report.startedAt} report={run.report} shot={run.shot} logs={run.logs} target={run.target} notice={run.notice} heading={top} onReset={reset} onStart={start} />;
   return (
     <div className="wrap run">

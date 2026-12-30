@@ -23,7 +23,7 @@ function reports(prompt: string) {
   return { reports: [...prompt.matchAll(/<issue id="(i\d+)">([\s\S]*?)<\/issue>/g)].map(([, id, body]) => {
     const html = /\nHTML: ([\s\S]*?)\n(?:앞서|$)/.exec(body + "\n")![1].trim();
     const fixed = html.startsWith("<img") ? html.replace(/ alt="[^"]*"/, "").replace("<img", '<img alt="검증용 대체 텍스트"') : html.startsWith("<table") ? html.replace(/<td class="head">(.*?)<\/td>/g, '<th scope="col" class="head">$1</th>') : html.startsWith("<title") ? "<title>ACME 마켓</title>" : html.startsWith("<a") ? html.replace("<a", '<a aria-label="장바구니"') : html;
-    return { id, title: `가짜 모델이 쓴 제목 ${id}`, barrier: "가짜 모델이 쓴 설명입니다.", howToFix: "가짜 모델이 쓴 방법입니다.", html: fixed, css: null, focusCss: null };
+    return { id, title: `가짜 모델이 쓴 제목 ${id}`, barrier: "가짜 모델이 쓴 설명입니다.", howToFix: "가짜 모델이 쓴 방법입니다.", html: fixed, css: null };
   }) };
 }
 /** 위젯마다 결론부터 내 보고(거절되어야 함), 실험한 뒤 다시 냅니다. */

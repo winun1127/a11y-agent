@@ -186,7 +186,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       await el.click({ timeout: 2_000 }).catch(() => {});
       await page.waitForTimeout(300);
       const now = await call<Observation>(page, "observe", before);
-      log("operate", "code", `“${t.label}”을 마우스로 눌러 봄`, now.changed ? "화면이 바뀌지만 초점은 받지 못함" : "변화 없음", now.changed ? "fail" : undefined);
+      log("operate", "code", `마우스로 눌러 봄: “${t.label}”`, now.changed ? "화면이 바뀌지만 초점은 받지 못함" : "변화 없음", now.changed ? "fail" : undefined);
       if (now.changed) { hits++; issues.push(...toIssues([{ ...t, outcome: "fail", reason: "not-focusable" }], "code", codeEvidence)); await opened!.reopen(); }
     }
 
@@ -197,7 +197,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
     }).slice(0, real ? 2 : 3);
     for (const w of widgets) {
       if (!llm || late(110_000)) { review.push({ check: "keyboard", note: reasonOf("keyboard", "undecided").title, places: [place(w)] }); continue; }
-      log("operate", "agent", `“${w.label}”을 키보드로 조작`);
+      log("operate", "agent", `키보드로 조작: “${w.label}”`);
       try {
         const c = await operate(llm, opened!, w, (s) => log("operate", "agent", s), within(90_000));
         log("operate", "agent", `결론: ${reasonOf("keyboard", c.verdict).title || "키보드로 쓸 수 있습니다"}`, c.evidence, c.verdict === "operable" ? "pass" : c.verdict === "undecided" ? undefined : "fail");
@@ -230,11 +230,13 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       const s = i.targets[0].facts.suggested;
       out[i.id] = { title: i.reason.title, barrier: c.barrier, howToFix: i.reason.fix, fix: { ...NO_FIX, ...s, ...(i.check === "focus-visible" ? { focusCss: "outline: 3px solid #2249d6; outline-offset: 2px" } : {}) } };
     }
-    if (llm && todo.length && !late(45_000)) {
+    // 고칠 값을 코드가 계산한 문제는 문장도 기준 문서의 것을 그대로 씁니다. 모델에게는 나머지만 맡깁니다.
+    const hard = todo.filter((i) => !i.targets[0].facts.suggested && i.check !== "focus-visible");
+    if (llm && hard.length && !late(45_000)) {
       await opened!.reopen();
-      const schema = z.object({ reports: z.array(z.object({ id: z.string(), title: z.string(), barrier: z.string(), howToFix: z.string(), html: z.string().nullable(), css: z.string().nullable(), focusCss: z.string().nullable() })) });
+      const schema = z.object({ reports: z.array(z.object({ id: z.string(), title: z.string(), barrier: z.string(), howToFix: z.string(), html: z.string().nullable(), css: z.string().nullable() })) });
       const batches: Issue[][] = [];
-      for (let i = 0; i < Math.min(todo.length, 30); i += 11) batches.push(todo.slice(i, i + 11));
+      for (let i = 0; i < Math.min(hard.length, 30); i += 5) batches.push(hard.slice(i, i + 5));
       // 이미지는 한 페이지에서 찍으므로 순서대로, 모델 호출은 함께 보냅니다.
       const asks: { batch: Issue[]; parts: Part[] }[] = [];
       for (const batch of batches) {
@@ -255,9 +257,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
           for (const r of reports) {
             const i = batch[Number(r.id.replace(/\D/g, "")) - 1];
             if (!i) continue;
-            // 코드가 계산한 값이 있으면 모델의 코드 대신 그 값을 씁니다.
-            const s = i.targets[0].facts.suggested;
-            const fix: Fix = s ? { ...NO_FIX, ...s } : { html: r.html?.includes("…") ? null : r.html || null, css: r.css || null, focusCss: i.check === "focus-visible" ? r.focusCss || "outline: 3px solid #2249d6; outline-offset: 2px" : null };
+            const fix: Fix = { html: r.html?.includes("…") ? null : r.html || null, css: r.css || null, focusCss: null };
             out[i.id] = { title: r.title, barrier: r.barrier, howToFix: r.howToFix, fix };
             log("write", "agent", r.title, r.howToFix);
           }
