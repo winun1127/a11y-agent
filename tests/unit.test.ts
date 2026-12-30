@@ -68,3 +68,21 @@ test("키보드 결론은 실험 기록이 있어야 받는다", () => {
   assert.ok(missingProof("operable", [click(true)]));
   assert.equal(missingProof("undecided", []), null);
 });
+
+test("분당 한도에 걸리면 다음 모델로 넘기고, 모두 걸리면 기다린다", async () => {
+  const { takeTurns } = await import("../src/agent/model");
+  const asked: string[] = [];
+  let waits = 0;
+  const send = (async (_u: unknown, init: RequestInit) => {
+    const { model } = JSON.parse(String(init.body));
+    asked.push(model);
+    return new Response("{}", { status: model === "a" ? 429 : 200 });
+  }) as typeof fetch;
+  const go = takeTurns(["a", "b"], () => waits++, send);
+  assert.equal((await go("https://x", { body: "{}" })).status, 200);
+  await go("https://x", { body: "{}" });
+  assert.deepEqual(asked, ["a", "b", "b"]);
+  const stuck = takeTurns(["a"], () => waits++, send)("https://x", { body: "{}", signal: AbortSignal.timeout(50) });
+  await assert.rejects(stuck);
+  assert.equal(waits, 1);
+});

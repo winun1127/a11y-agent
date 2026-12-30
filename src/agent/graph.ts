@@ -3,7 +3,7 @@ import { z } from "zod";
 import { openPage, SAMPLE_ORIGIN, type Opened } from "@/lib/browser";
 import { criteria, criterion, info, readSkill, type Reason } from "@/lib/criteria";
 import type { AuditEvent, CriterionResult, Finding, Fix, Place, Report, SampleId, Stage, Verification } from "@/lib/types";
-import { judge } from "./judge";
+import { judge, question, type Question } from "./judge";
 import { operate } from "./keyboard";
 import { ask, image, text, type Llm, type Part } from "./model";
 import { byRef, call, crop, focusLooksDifferent, walkFocus, type Observation, type Target } from "./page";
@@ -73,7 +73,15 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
   let size = { width: 1280, height: 800 };
   let pageTitle = "";
   const log = (stage: Stage, by: "code" | "agent", t: string, detail?: string, tone?: "fail" | "pass") => emit({ type: "log", stage, by, text: t, detail, tone });
+  /** 끝낼 시각에서 spare만큼 남으면 끊기는 신호. 모델이 늦어도 보고서는 냅니다. */
+  const within = (spare: number) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(Math.max(1, deadline - spare - Date.now()))]);
   const stop = () => { if (signal?.aborted) throw new Error("진단을 멈췄습니다"); };
+
+  let working: Stage = "judge";
+  if (llm) {
+    let told = 0;
+    llm.onWait = () => { if (Date.now() - told > 30_000) { told = Date.now(); log(working, "code", "모델의 분당 사용 한도가 풀리기를 기다립니다", "무료 모델을 쓰고 있어 조금 걸립니다"); } };
+  }
 
   // 1. 열기
   const open = async () => {
@@ -130,31 +138,31 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
     const pending = Map.groupBy(targets.filter((t) => t.outcome === "ask"), (t) => t.check);
     if (!pending.size) return {};
     emit({ type: "stage", stage: "judge", state: "start" });
+    working = "judge";
     const review: Report["review"] = [], passes: S["passes"] = [], issues: Issue[] = [];
-    await Promise.all([...pending].map(async ([check, all]) => {
-      const c = criterion(check);
-      const list = all.slice(0, 16);
-      const leave = (rest: Target[], why: string) => { if (rest.length) review.push({ check, note: why, places: rest.map(place) }); };
-      leave(all.slice(16), "요소가 많아 여기까지만 확인했습니다");
-      if (!llm || late(60_000)) return leave(list, "눈으로 봐야 하는 항목입니다");
-      try {
-        const answers = await judge(llm, opened!.page, check, list, signal);
-        const failed: Target[] = [];
-        for (const t of list) {
-          const a = answers.get(t.ref);
-          if (!a) { leave([t], "Agent가 답하지 않았습니다"); continue; }
-          const r = reasonOf(check, a.choice);
-          log("judge", "agent", `${c.title}: “${t.label}”`, a.evidence, r.outcome === "fail" ? "fail" : "pass");
-          if (r.outcome === "fail") failed.push({ ...t, reason: a.choice, facts: { ...t.facts, evidence: a.evidence } });
-          else passes.push({ check, by: "agent" });
-        }
-        issues.push(...toIssues(failed, "agent", (t) => String(t.facts.evidence)));
-      } catch (e) {
-        stop();
-        console.error("judge", check, (e as Error).message);
-        leave(list, "모델 응답을 받지 못했습니다");
-      }
-    }));
+    const leave = (rest: Target[], why: string) => { for (const [check, list] of Map.groupBy(rest, (t) => t.check)) review.push({ check, note: why, places: list.map(place) }); };
+    const list = [...pending.values()].flatMap((all) => all.slice(0, 16));
+    leave([...pending.values()].flatMap((all) => all.slice(16)), "요소가 많아 여기까지만 확인했습니다");
+    if (!llm || late(60_000)) leave(list, "눈으로 봐야 하는 항목입니다");
+    else try {
+      const questions: Question[] = [];
+      for (const t of list) questions.push(await question(opened!.page, t));
+      const answers = await judge(llm, questions, within(130_000));
+      const failed: Target[] = [];
+      list.forEach((t, i) => {
+        const a = answers[i];
+        if (!a) return leave([t], "Agent가 답하지 않았습니다");
+        const r = reasonOf(t.check, a.choice);
+        log("judge", "agent", `${criterion(t.check).title}: “${t.label}”`, a.evidence, r.outcome === "fail" ? "fail" : "pass");
+        if (r.outcome === "fail") failed.push({ ...t, reason: a.choice, facts: { ...t.facts, evidence: a.evidence } });
+        else passes.push({ check: t.check, by: "agent" });
+      });
+      issues.push(...toIssues(failed, "agent", (t) => String(t.facts.evidence)));
+    } catch (e) {
+      stop();
+      console.error("judge", (e as Error).message);
+      leave(list, "모델 응답을 받지 못했습니다");
+    }
     emit({ type: "stage", stage: "judge", state: "done", note: llm ? `${passes.length + issues.reduce((n, i) => n + i.targets.length, 0)}개 판정` : "Agent 없이 진행" });
     return { issues, passes, review };
   };
@@ -163,6 +171,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
   const tryOut = async ({ targets }: S): Promise<Partial<S>> => {
     stop();
     emit({ type: "stage", stage: "operate", state: "start" });
+    working = "operate";
     const { page } = opened!;
     const issues: Issue[] = [], passes: S["passes"] = [], review: Report["review"] = [];
     const real = "url" in target;
@@ -187,10 +196,10 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       return !shape.has(key) && shape.add(key);
     }).slice(0, real ? 2 : 3);
     for (const w of widgets) {
-      if (!llm || late(75_000)) { review.push({ check: "keyboard", note: reasonOf("keyboard", "undecided").title, places: [place(w)] }); continue; }
+      if (!llm || late(110_000)) { review.push({ check: "keyboard", note: reasonOf("keyboard", "undecided").title, places: [place(w)] }); continue; }
       log("operate", "agent", `“${w.label}”을 키보드로 조작`);
       try {
-        const c = await operate(llm, opened!, w, (s) => log("operate", "agent", s), signal);
+        const c = await operate(llm, opened!, w, (s) => log("operate", "agent", s), within(90_000));
         log("operate", "agent", `결론: ${reasonOf("keyboard", c.verdict).title || "키보드로 쓸 수 있습니다"}`, c.evidence, c.verdict === "operable" ? "pass" : c.verdict === "undecided" ? undefined : "fail");
         if (c.verdict === "operable") passes.push({ check: "keyboard", by: "agent" });
         else if (c.verdict === "undecided") review.push({ check: "keyboard", note: c.evidence, places: [place(w)] });
@@ -214,6 +223,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
     stop();
     const todo = round === 0 ? issues : issues.filter((i) => checked[i.id]?.state === "failed");
     if (round === 0) emit({ type: "stage", stage: "write", state: "start" });
+    working = round === 0 ? "write" : "verify";
     const out: Record<string, Draft> = {};
     for (const i of round === 0 ? todo : []) {
       const c = criterion(i.check);
@@ -224,7 +234,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       await opened!.reopen();
       const schema = z.object({ reports: z.array(z.object({ id: z.string(), title: z.string(), barrier: z.string(), howToFix: z.string(), html: z.string().nullable(), css: z.string().nullable(), focusCss: z.string().nullable() })) });
       const batches: Issue[][] = [];
-      for (let i = 0; i < Math.min(todo.length, 30); i += 5) batches.push(todo.slice(i, i + 5));
+      for (let i = 0; i < Math.min(todo.length, 30); i += 11) batches.push(todo.slice(i, i + 11));
       // 이미지는 한 페이지에서 찍으므로 순서대로, 모델 호출은 함께 보냅니다.
       const asks: { batch: Issue[]; parts: Part[] }[] = [];
       for (const batch of batches) {
@@ -241,7 +251,7 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
       }
       await Promise.all(asks.map(async ({ batch, parts }) => {
         try {
-          const { reports } = await ask(llm, schema, "reports", readSkill("report-writing"), parts, signal);
+          const { reports } = await ask(llm, schema, "reports", readSkill("report-writing"), parts, within(25_000));
           for (const r of reports) {
             const i = batch[Number(r.id.replace(/\D/g, "")) - 1];
             if (!i) continue;
@@ -265,25 +275,30 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
   const verify = async ({ issues, drafts, checked, round }: S): Promise<Partial<S>> => {
     stop();
     if (round === 1) emit({ type: "stage", stage: "verify", state: "start" });
-    const { page } = opened!;
+    working = "verify";
     await opened!.reopen();
     const out: Record<string, Verification> = {};
     const say = (i: Issue, v: Verification) => {
       out[i.id] = v;
       if (v.state !== "manual") log("verify", "code", drafts[i.id].title, v.how, v.state === "verified" ? "pass" : "fail");
     };
+    const waiting: { i: Issue; q: Question }[] = [];
     for (const i of round === 1 ? issues : issues.filter((x) => checked[x.id]?.state === "failed")) {
       const { fix } = drafts[i.id];
       if (NEEDS_SCRIPT.has(i.reason.code)) { say(i, { state: "manual", how: "스크립트를 고쳐야 해서 자동으로 확인할 수 없습니다. 고친 뒤 다시 진단해 보세요." }); continue; }
       if (!fix.html && !fix.css && !fix.focusCss) { say(i, { state: "manual", how: "적용해 볼 수정 코드가 없습니다." }); continue; }
       if (late(12_000)) { say(i, { state: "manual", how: "시간이 모자라 다시 검사하지 못했습니다." }); continue; }
-      say(i, await tryFix(opened!, llm, i.check, i.targets[0].selector, fix, signal).catch((e: Error): Verification => {
+      const r = await applyFix(opened!, i.check, i.targets[0].selector, fix).catch((e: Error): Verification => {
         stop();
         console.error("verify", i.id, e.message);
         return { state: "manual", how: "다시 검사하는 중에 오류가 났습니다." };
-      }));
+      });
+      if ("state" in r) say(i, r); else waiting.push({ i, q: r });
     }
-    void page;
+    // 코드로 가릴 수 없는 내용은 고친 화면을 모아 한 번에 묻습니다.
+    const verdicts = await settle(llm && !late(15_000) ? llm : null, waiting.map((w) => w.q), within(6_000));
+    stop();
+    waiting.forEach(({ i }, n) => say(i, verdicts[n]));
     return { checked: out };
   };
 
@@ -323,8 +338,10 @@ export async function audit({ target, llm, emit, signal, deadline }: AuditInput)
   }
 }
 
-/** 수정 코드 하나를 적용하고, 다시 검사하고, 되돌립니다. 후속 대화의 도구도 이 함수를 씁니다. */
-export async function tryFix(opened: Opened, llm: Llm | null, check: string, selector: string, fix: Fix, signal?: AbortSignal): Promise<Verification> {
+const UNSURE: Verification = { state: "manual", how: "코드 검사는 통과했고, 내용은 사람이 확인해야 합니다." };
+
+/** 수정 코드를 적용해 코드로 다시 검사하고 되돌립니다. 내용을 눈으로 봐야 하면 고친 화면을 담은 질문을 돌려줍니다. */
+async function applyFix(opened: Opened, check: string, selector: string, fix: Fix): Promise<Verification | Question> {
   const { page } = opened;
   const ref = await call<string | null>(page, "bySelector", selector);
   if (!ref) return { state: "manual", how: "페이지를 다시 열었더니 요소를 찾을 수 없습니다." };
@@ -340,14 +357,25 @@ export async function tryFix(opened: Opened, llm: Llm | null, check: string, sel
     const now = await call<Target | null>(page, "recheck", check, applied.ref);
     if (now?.outcome === "fail") return { state: "failed", how: `적용해도 같은 규칙에 걸립니다. ${codeEvidence(now)}` };
     if (now?.outcome === "probe") return { state: "failed", how: "적용해도 초점을 받지 못합니다." };
-    if (now?.outcome === "ask") {
-      if (!llm) return { state: "manual", how: "코드 검사는 통과했고, 내용은 사람이 확인해야 합니다." };
-      const a = (await judge(llm, page, check, [now], signal)).get(now.ref);
-      if (!a) return { state: "manual", how: "코드 검사는 통과했고, 내용은 사람이 확인해야 합니다." };
-      return reasonOf(check, a.choice).outcome === "pass" ? { state: "verified", how: `적용한 뒤 Agent가 통과로 봤습니다. ${a.evidence}` } : { state: "failed", how: `적용한 뒤에도 Agent가 실패로 봤습니다. ${a.evidence}` };
-    }
+    if (now?.outcome === "ask") return await question(page, now);
     return { state: "verified", how: "적용한 뒤 같은 규칙을 통과했습니다." };
   } finally {
     await page.evaluate("window.__undo && window.__undo()").catch(() => {});
   }
+}
+
+async function settle(llm: Llm | null, questions: Question[], signal?: AbortSignal): Promise<Verification[]> {
+  if (!llm || !questions.length) return questions.map(() => UNSURE);
+  const answers = await judge(llm, questions, signal).catch((e: Error) => { console.error("settle", e.message); return []; });
+  return questions.map((q, i) => {
+    const a = answers[i];
+    if (!a) return UNSURE;
+    return reasonOf(q.check, a.choice).outcome === "pass" ? { state: "verified", how: `적용한 뒤 Agent가 통과로 봤습니다. ${a.evidence}` } : { state: "failed", how: `적용한 뒤에도 Agent가 실패로 봤습니다. ${a.evidence}` };
+  });
+}
+
+/** 수정 코드 하나를 끝까지 확인합니다. 후속 대화의 도구가 씁니다. */
+export async function tryFix(opened: Opened, llm: Llm | null, check: string, selector: string, fix: Fix, signal?: AbortSignal): Promise<Verification> {
+  const r = await applyFix(opened, check, selector, fix);
+  return "state" in r ? r : (await settle(llm, [r], signal))[0];
 }

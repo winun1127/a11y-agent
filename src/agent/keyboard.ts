@@ -63,12 +63,23 @@ export async function operate(llm: Llm, opened: Opened, widget: Target, onStep: 
     ].filter(Boolean).join("\n");
   };
 
-  const none = z.object({});
+  const focusSelf = async () => { await (await byRef(page, self))!.focus(); };
   const tools = [
-    tool(() => act({ act: "click" }, async () => (await byRef(page, self))!.click({ timeout: 2_500 })), { name: "click", description: "맡은 요소를 마우스로 누릅니다.", schema: none }),
-    tool(async () => { await (await byRef(page, self))!.focus(); return "맡은 요소에 초점을 두었습니다."; }, { name: "focus", description: "맡은 요소에 초점을 둡니다.", schema: none }),
-    tool(({ key }: { key: (typeof KEYS)[number] }) => act({ act: "press", key }, () => page.keyboard.press(key)), { name: "press", description: "키를 한 번 누릅니다.", schema: z.object({ key: z.enum(KEYS) }) }),
-    tool(async () => { await start(); return "처음 상태로 되돌렸습니다. 초점은 없습니다."; }, { name: "reset", description: "페이지를 처음 상태로 되돌립니다.", schema: none }),
+    tool(async ({ fresh, keys }: { fresh: boolean; keys: (typeof KEYS)[number][] }) => {
+      if (fresh) { await start(); await focusSelf(); }
+      const said: string[] = fresh ? ["처음 상태로 되돌리고 맡은 요소에 초점을 두었습니다."] : [];
+      for (const key of keys) {
+        const n = log.length;
+        said.push(`[${key}] ${await act({ act: "press", key }, () => page.keyboard.press(key))}`);
+        if (log.length === n) break;
+        if (log[n].changed && key !== keys.at(-1)) { said.push("화면이 바뀌어 남은 키는 누르지 않았습니다."); break; }
+      }
+      return said.join("\n");
+    }, {
+      name: "press",
+      description: "키를 차례로 누르고, 누를 때마다 화면과 초점이 어떻게 됐는지 알려 줍니다. 화면이 바뀌면 남은 키는 누르지 않고 멈춥니다.",
+      schema: z.object({ fresh: z.boolean().describe("true면 페이지를 처음 상태로 되돌리고 맡은 요소에 초점을 둔 뒤 누릅니다. 이어서 누르려면 false"), keys: z.array(z.enum(KEYS)).min(1).max(5) }),
+    }),
     tool(async (c: { verdict: Conclusion["verdict"]; evidence: string; culpritRef: string | null }) => {
       const lack = missingProof(c.verdict, log);
       if (lack && used < LIMIT) { onStep(`결론 반려: ${lack}`); return `거절했습니다. ${lack}.`; }
@@ -88,11 +99,12 @@ export async function operate(llm: Llm, opened: Opened, widget: Target, onStep: 
   ];
 
   await start();
+  const clicked = await act({ act: "click" }, async () => (await byRef(page, self))!.click({ timeout: 2_500 }));
   const agent = createAgent({ model: llm.chat, tools, systemPrompt: readSkill("keyboard") });
   const stop = new AbortController();
   const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   const stream = await agent.stream(
-    { messages: [{ role: "user", content: `맡은 요소: “${widget.label}” (${self})\nHTML: ${widget.html.slice(0, 600)}` }] },
+    { messages: [{ role: "user", content: `맡은 요소: “${widget.label}” (${self})\nHTML: ${widget.html.slice(0, 600)}\n\n코드가 먼저 마우스로 눌러 본 결과:\n${clicked}` }] },
     { streamMode: "updates", recursionLimit: 40, signal: both },
   );
   try {

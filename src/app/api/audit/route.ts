@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       }
     } else emit({ type: "notice", text: "Agent가 연결되어 있지 않아 코드 검사만 진행합니다." });
     try {
-      await audit({ target, llm, emit, signal, deadline: Date.now() + 240_000 });
+      await audit({ target, llm, emit, signal, deadline: Date.now() + 270_000 });
     } catch (e) {
       if (signal.aborted) return;
       console.error("audit", e);

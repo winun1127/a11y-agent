@@ -3,7 +3,34 @@ import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
 import type { z } from "zod";
 
-export type Llm = { chat: ChatOpenAI; name: string; tokens: number };
+export type Llm = { chat: ChatOpenAI; name: string; tokens: number; /** 모델의 분당 한도에 걸려 기다릴 때 불립니다 */ onWait?: () => void };
+
+const pause = (ms: number, signal?: AbortSignal | null) => new Promise<void>((ok, no) => {
+  if (signal?.aborted) return no(signal.reason);
+  const t = setTimeout(ok, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(t); no(signal.reason); }, { once: true });
+});
+
+/** 무료 모델은 분당 요청 수가 적습니다. 한도에 걸리면 다음 모델로 넘기고, 모두 걸리면 풀릴 때까지 기다립니다. */
+const RETRY_MS = 10_000;
+const blockedUntil = new Map<string, number>();
+export const takeTurns = (models: string[], onWait: () => void, send: typeof fetch = fetch): typeof fetch => async (url, init) => {
+  const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+  for (;;) {
+    const model = models.find((m) => (blockedUntil.get(m) ?? 0) <= Date.now());
+    if (!model) {
+      onWait();
+      await pause(Math.min(...models.map((m) => blockedUntil.get(m)!)) - Date.now(), init?.signal);
+      continue;
+    }
+    const headers = new Headers(init?.headers);
+    headers.delete("content-length");
+    const res = await send(url, { ...init, headers, body: JSON.stringify({ ...body, model }) });
+    if (res.status !== 429) return res;
+    await res.body?.cancel();
+    blockedUntil.set(model, Date.now() + RETRY_MS);
+  }
+};
 
 /**
  * 모델 연결. OPENAI_API_KEY가 있으면 OpenAI를, 없으면 Vercel AI Gateway를 배포 자체의 신원(OIDC)으로 씁니다.
@@ -19,8 +46,12 @@ export function connect(oidcToken: string | null): Llm | null {
   }
   const gateway = process.env.AI_GATEWAY_API_KEY ?? oidcToken;
   if (gateway) {
-    const model = process.env.GATEWAY_MODEL ?? "alibaba/qwen3.7-flash";
-    return { name: model, tokens: 0, chat: new ChatOpenAI({ ...common, apiKey: gateway, model, configuration: { baseURL: "https://ai-gateway.vercel.sh/v1" }, modelKwargs: { reasoning: { effort: "low" } } }) };
+    const models = (process.env.GATEWAY_MODEL ?? "alibaba/qwen3.7-flash,alibaba/qwen3.6-35b-a3b").split(",").map((m) => m.trim());
+    const llm: Llm = {
+      name: models[0], tokens: 0,
+      chat: new ChatOpenAI({ ...common, timeout: 200_000, apiKey: gateway, model: models[0], configuration: { baseURL: "https://ai-gateway.vercel.sh/v1", fetch: takeTurns(models, () => llm.onWait?.()) }, modelKwargs: { reasoning: { effort: "low" } } }),
+    };
+    return llm;
   }
   return null;
 }

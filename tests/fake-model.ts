@@ -6,7 +6,7 @@ const textOf = (m: Msg) => (typeof m.content === "string" ? m.content : (m.conte
 
 function answers(prompt: string) {
   const out = [];
-  for (const [, id, body] of prompt.matchAll(/<element id="(e\d+)">\n([\s\S]*?)<\/element>/g)) {
+  for (const [, id, body] of prompt.matchAll(/<element id="(q\d+)"[^>]*>\n([\s\S]*?)<\/element>/g)) {
     const f = JSON.parse(body.split("\nHTML:")[0]);
     const pick = (): string => {
       if ("alt" in f) return f.alt === "돋보기" ? "describes-look" : f.alt === "겨울 이벤트 배너" ? "omits-text" : f.alt === "유리 텀블러" ? "contradicts" : f.alt === "" || f.alt === null ? (/size/.test(f.src) ? "hidden-info" : "decorative") : "equivalent";
@@ -31,8 +31,8 @@ function keyboard(messages: Msg[]) {
   const n = messages.filter((m) => m.role === "assistant").length;
   const dialog = textOf(messages.find((m) => m.role === "user")!).includes("쿠폰");
   const conclude = { name: "conclude", args: { verdict: dialog ? "cannot-close" : "mouse-only", evidence: "가짜 모델의 결론", culpritRef: null } };
-  const press = (key: string) => ({ name: "press", args: { key } });
-  const steps = [conclude, { name: "click", args: {} }, { name: "reset", args: {} }, { name: "focus", args: {} }, press("Enter"), ...(dialog ? [press("Escape"), press("Tab")] : [press("Space")]), conclude];
+  const press = (fresh: boolean, ...keys: string[]) => ({ name: "press", args: { fresh, keys } });
+  const steps = [conclude, press(true, "Enter", "Space"), ...(dialog ? [press(false, "Escape", "Tab")] : []), conclude];
   return steps[n];
 }
 

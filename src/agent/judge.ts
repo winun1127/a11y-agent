@@ -5,40 +5,43 @@ import { ask, image, text, type Llm, type Part } from "./model";
 import { crop, type Target } from "./page";
 
 export type Verdict = { choice: string; evidence: string };
-const PER_CALL = 8;
+/** 물어볼 요소와 그 순간의 화면. 페이지가 바뀌어도 되도록 미리 담아 둡니다. */
+export type Question = { check: string; target: Target; shot: Buffer | null };
+const PER_CALL = 12;
 
-/** 한 검사 항목의 남은 요소를 정해진 선택지로 묻습니다. 답하지 않은 요소는 결과에 없습니다. */
-export async function judge(llm: Llm, page: Page, check: string, targets: Target[], signal?: AbortSignal): Promise<Map<string, Verdict>> {
-  const c = criterion(check);
-  const choices = c.reasons.filter((r) => r.by === "agent");
+export const question = async (page: Page, target: Target): Promise<Question> =>
+  ({ check: target.check, target, shot: target.facts.needsImage ? await crop(page, target.rect, target.facts.around ? 60 : 0) : null });
+
+/** 남은 요소를 정해진 선택지로 묻습니다. 결과는 질문과 같은 순서이고, 제대로 답하지 않은 자리는 null입니다. */
+export async function judge(llm: Llm, questions: Question[], signal?: AbortSignal): Promise<(Verdict | null)[]> {
+  const batches = Array.from({ length: Math.ceil(questions.length / PER_CALL) }, (_, i) => questions.slice(i * PER_CALL, (i + 1) * PER_CALL));
+  return (await Promise.all(batches.map((b) => judgeOnce(llm, b, signal)))).flat();
+}
+
+async function judgeOnce(llm: Llm, batch: Question[], signal?: AbortSignal): Promise<(Verdict | null)[]> {
+  const checks = [...new Set(batch.map((q) => q.check))].map(criterion);
+  const choicesOf = (c: (typeof checks)[number]) => c.reasons.filter((r) => r.by === "agent");
   const schema = z.object({
     answers: z.array(z.object({
       id: z.string(),
       evidence: z.string().describe("판단의 근거로 실제로 본 것. 한국어 한 문장"),
-      choice: z.enum(choices.map((r) => r.code) as [string, ...string[]]),
+      choice: z.enum([...new Set(checks.flatMap((c) => choicesOf(c).map((r) => r.code)))] as [string, ...string[]]),
     })),
   });
   const system = [
     readSkill("web-audit"),
-    `# 이번에 볼 항목: ${c.title} (WCAG ${c.wcag})`,
-    c.agentGuide,
-    "## 선택지",
-    ...choices.map((r) => `- ${r.code}: ${r.when}`),
-    "요소마다 근거를 먼저 적고, 그 근거에 맞는 선택지를 고르세요. 모든 id에 답하세요.",
+    ...checks.map((c) => [`# 항목 ${c.id}: ${c.title} (WCAG ${c.wcag})`, c.agentGuide, "선택지:", ...choicesOf(c).map((r) => `- ${r.code}: ${r.when}`)].join("\n\n")),
+    "요소마다 근거를 먼저 적고, 그 근거에 맞는 선택지를 그 요소가 속한 항목의 선택지에서만 고르세요. 모든 id에 답하세요.",
   ].join("\n\n");
-
-  const out = new Map<string, Verdict>();
-  for (let i = 0; i < targets.length; i += PER_CALL) {
-    const batch = targets.slice(i, i + PER_CALL);
-    const parts: Part[] = [];
-    for (const t of batch) {
-      const { needsImage, around, suggested: _s, ...facts } = t.facts;
-      parts.push(text(`<element id="${t.ref}">\n${JSON.stringify(facts)}\nHTML: ${t.html.slice(0, 700)}\n</element>`));
-      const shot = needsImage ? await crop(page, t.rect, around ? 60 : 0) : null;
-      if (shot) parts.push(text(`${t.ref}의 화면:`), image(shot));
-    }
-    const { answers } = await ask(llm, schema, "answers", system, parts, signal);
-    for (const a of answers) if (batch.some((t) => t.ref === a.id)) out.set(a.id, { choice: a.choice, evidence: a.evidence });
-  }
-  return out;
+  const parts: Part[] = [];
+  batch.forEach(({ check, target, shot }, i) => {
+    const { needsImage: _n, around: _a, suggested: _s, ...facts } = target.facts;
+    parts.push(text(`<element id="q${i + 1}" 항목="${check}">\n${JSON.stringify(facts)}\nHTML: ${target.html.slice(0, 700)}\n</element>`));
+    if (shot) parts.push(text(`q${i + 1}의 화면:`), image(shot));
+  });
+  const { answers } = await ask(llm, schema, "answers", system, parts, signal);
+  return batch.map((q, i) => {
+    const a = answers.find((x) => x.id === `q${i + 1}`);
+    return a && choicesOf(criterion(q.check)).some((r) => r.code === a.choice) ? { choice: a.choice, evidence: a.evidence } : null;
+  });
 }
