@@ -35,7 +35,10 @@ test("후속 대화는 수정 코드를 시험하고, 도구 안에서 오간 �
     messages: [{ role: "user", text: "고쳐 봐도 되나요?" }],
   }, { sample: "acme-shop" }, connect(null)!, (e) => events.push(e), AbortSignal.timeout(60_000));
   const said = events.filter((e) => e.type === "text").map((e) => e.text).join("");
-  assert.ok(events.some((e) => e.type === "tool"));
+  const call = events.find((e) => e.type === "tool");
+  const result = events.find((e) => e.type === "tool-result");
+  assert.ok(call && result && call.id === result.id && !result.failed);
+  assert.match(result.output, /^(통과|실패|자동으로)/);
   assert.match(said, /시험한 결과/);
   assert.doesNotMatch(said, /"answers"/);
 });

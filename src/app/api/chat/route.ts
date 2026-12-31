@@ -11,10 +11,10 @@ export async function POST(request: Request) {
   if (!sameSite(request)) return Response.json({ message: "이 데모 화면에서만 쓸 수 있습니다" }, { status: 403 });
   const input = chatInput.safeParse(await request.json().catch(() => null));
   if (!input.success) return Response.json({ message: "보낸 내용의 형식이 맞지 않습니다" }, { status: 400 });
-  const { sample, url } = input.data.target;
-  let target: { sample: SampleId } | { url: URL };
+  let target: { sample: SampleId } | { url: URL } | null = null;
   try {
-    target = sample && Object.hasOwn(SAMPLES, sample) ? { sample: sample as SampleId } : { url: parseTarget(url ?? "") };
+    const { sample, url } = input.data.target ?? {};
+    if (input.data.target) target = sample && Object.hasOwn(SAMPLES, sample) ? { sample: sample as SampleId } : { url: parseTarget(url ?? "") };
   } catch (e) {
     return Response.json({ message: (e as Error).message }, { status: 400 });
   }

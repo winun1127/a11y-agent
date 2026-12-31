@@ -115,3 +115,25 @@ test("답을 끝내지 못하는 모델은 끊고 다음 모델에게 묻는다"
   assert.deepEqual(await (await takeTurns(["slow", "fast"], () => {}, send, 40)("https://x", { body: "{}" })).json(), { ok: 1 });
   clearTimeout(keep);
 });
+
+test("보낸 말에서 진단할 페이지를 읽는다", async () => {
+  const { readTarget } = await import("../src/lib/intent");
+  const last = { url: "https://example.com/" };
+  const cases: [string, typeof last | { sample: "acme-shop" } | null, unknown][] = [
+    ["https://www.w3.org/WAI/ 접근성 진단해줘", null, { url: "https://www.w3.org/WAI/" }],
+    ["https://www.w3.org/WAI/를 봐 주세요", null, { url: "https://www.w3.org/WAI/" }],
+    ["https://ko.wikipedia.org/wiki/한국 진단해줘", null, { url: "https://ko.wikipedia.org/wiki/한국" }],
+    ["example.com", null, { url: "example.com" }],
+    ["(https://example.com/a?b=1).", null, { url: "https://example.com/a?b=1" }],
+    ["ACME 마켓 접근성 진단해줘", null, { sample: "acme-shop" }],
+    ["문제를 모두 고친 ACME 마켓도 진단해줘", { sample: "acme-shop" }, { sample: "acme-shop-fixed" }],
+    ["다시 진단해줘", last, last],
+    ["https://w3.org/ 도", last, { url: "https://w3.org/" }],
+    ["https://example.com/ 에서 3번은 왜 문제예요?", last, null],
+    ["1번 이미지를 hero.webp로 바꾸면 되나요?", last, null],
+    ["진단 결과에서 무엇부터 고칠까요?", last, null],
+    ["me@example.com", null, null],
+    ["대체 텍스트 기준이 뭐예요?", null, null],
+  ];
+  for (const [text, before, want] of cases) assert.deepEqual(readTarget(text, before), want, text);
+});
