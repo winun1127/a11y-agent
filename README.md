@@ -2,7 +2,7 @@
 
 주소를 넣으면 페이지를 열어 접근성 문제를 찾고, 고친 코드를 그 페이지에 적용해 다시 검사하는 Agent입니다. 가입이나 키 없이 써 볼 수 있습니다.
 
-![ACME 마켓](public/acme-shop.jpg)
+![왼쪽 채팅에서 진단을 시키고 오른쪽 보고서에서 문제와 고친 코드를 보는 화면](public/demo.jpg)
 
 실무에서 만든 진단 Agent의 구조를 공개용으로 다시 만든 데모입니다. 원래 쓰던 기준 문서, 보고서 양식, 진단 사례는 비공개라 넣지 않았습니다. 진단 기준 15개는 W3C가 공개한 [WCAG 2.2](https://www.w3.org/TR/WCAG22/)와 [ACT 규칙](https://www.w3.org/WAI/standards-guidelines/act/rules/)을 근거로 새로 썼고, 코드와 보고서 형식도 새로 만들었습니다.
 
@@ -33,6 +33,12 @@ flowchart LR
 
 LangGraph가 단계를 잇고, 키보드 Agent와 후속 대화는 도구를 쓰는 LangChain Agent입니다.
 
+## 화면
+
+채팅에 주소를 보내면 진단이 시작되고, 오른쪽에 진단하는 화면이 열렸다가 보고서로 바뀝니다. 이어서 묻거나 다른 수정안을 제안하면 Agent가 실제 페이지에서 시험한 결과를 도구 기록과 함께 답합니다. [shadcn/ui](https://ui.shadcn.com)(MIT)와 [AI Elements](https://github.com/vercel/ai-elements)(Apache 2.0)를 가져와 문구를 한국어로 바꾸고 대비를 높여 썼습니다.
+
+진단할 페이지를 말했는지는 모델이 아니라 코드가 읽습니다. 같은 말에는 늘 같은 일이 일어나고, 모델 사용량도 아낍니다. 대화 기록은 서버가 아니라 방문자의 브라우저에만 남습니다.
+
 ## 기준이 곧 설정입니다
 
 `skills/`의 문서를 실행할 때 읽습니다. 사유 표의 한 줄을 고치면 Agent의 선택지, 보고서 제목, 고치는 방법이 함께 바뀝니다.
@@ -46,6 +52,8 @@ skills/
 src/
   inpage/engine.js              페이지 안에서 요소를 고르고 재는 코드
   agent/                        워크플로, 판정, 키보드 Agent, 후속 대화
+  components/                   채팅과 보고서 화면
+  components/ai-elements, ui/   AI Elements와 shadcn/ui
   lib/                          브라우저, 접속 제한, 사용 한도, 내보내기
 ```
 

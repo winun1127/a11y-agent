@@ -13,7 +13,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
       <body>
-        <a className="skip" href="#main">본문으로 바로가기</a>
         {children}
       </body>
     </html>
